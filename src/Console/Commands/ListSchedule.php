@@ -7,7 +7,10 @@ use Cron\CronExpression;
 use Illuminate\Console\Command;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\Str;
+use Symfony\Component\Console\Attribute\AsCommand;
 
+// Lazy: the constructor builds the whole schedule, which must not happen on every artisan boot.
+#[AsCommand(name: 'schedule:list')]
 class ListSchedule extends Command
 {
     /**

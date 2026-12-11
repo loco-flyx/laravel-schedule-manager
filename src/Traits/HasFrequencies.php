@@ -2,14 +2,19 @@
 
 namespace Studio\Totem\Traits;
 
+use ArgumentCountError;
 use Closure;
+use Cron\CronExpression;
 use Illuminate\Console\Scheduling\ManagesFrequencies;
 use Illuminate\Contracts\Filesystem\FileNotFoundException;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Arr;
+use InvalidArgumentException;
+use Studio\Totem\Exceptions\InvalidTaskFrequency;
 use Studio\Totem\Frequency;
 use Studio\Totem\Task;
+use TypeError;
 
 use function json_decode;
 use function request;
@@ -103,21 +108,60 @@ trait HasFrequencies
      */
     public function getCronExpression(): string
     {
-        if (! $this->expression) {
-            $this->expression = '* * * * *';
-
-            foreach ($this->frequencies as $frequency) {
-                call_user_func_array([$this, $frequency->interval], $frequency->parameters->pluck('value')->toArray());
-            }
-
-            $expression = $this->expression;
-
-            $this->expression = null;
-
-            return $expression;
+        if ($this->expression) {
+            return $this->assertValidExpression($this->expression);
         }
 
-        return $this->expression;
+        $allowed = collect(config('totem.frequencies', []))->pluck('interval')->all();
+
+        $this->expression = '* * * * *';
+
+        try {
+            foreach ($this->frequencies as $frequency) {
+                $interval = (string) $frequency->interval;
+
+                // The interval is a method name called on this model: only configured frequencies may run.
+                if (! in_array($interval, $allowed, true)) {
+                    throw InvalidTaskFrequency::unknownInterval($this->id, $interval);
+                }
+
+                try {
+                    $this->{$interval}(...$frequency->parameters->pluck('value')->all());
+                } catch (ArgumentCountError|TypeError|InvalidArgumentException $e) {
+                    throw InvalidTaskFrequency::badParameters($this->id, $interval, $e);
+                }
+            }
+
+            return $this->assertValidExpression($this->expression);
+        } finally {
+            $this->expression = null;
+        }
+    }
+
+    /**
+     * Laravel's frequency helpers accept out-of-range values (hourlyAt(60) gives "60 * * * *") and the
+     * scheduler only parses the expression while collecting due events, where one bad task would stop
+     * the whole tick. Reject it here, inside the per-task guard.
+     */
+    private function assertValidExpression(string $expression): string
+    {
+        if (! CronExpression::isValidExpression($expression)) {
+            throw InvalidTaskFrequency::invalidExpression($this->id, $expression);
+        }
+
+        return $expression;
+    }
+
+    /**
+     * The cron expression, or null when the task's frequencies cannot build one.
+     */
+    public function safeCronExpression(): ?string
+    {
+        try {
+            return $this->getCronExpression();
+        } catch (InvalidTaskFrequency) {
+            return null;
+        }
     }
 
     /**

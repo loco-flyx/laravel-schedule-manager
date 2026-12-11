@@ -6,6 +6,7 @@ use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\ServiceProvider;
 use Studio\Totem\Events\Executed;
 use Studio\Totem\Events\Executing;
+use Studio\Totem\Exceptions\InvalidTaskFrequency;
 use Studio\Totem\Totem;
 
 class ConsoleServiceProvider extends ServiceProvider
@@ -34,9 +35,18 @@ class ConsoleServiceProvider extends ServiceProvider
         $tasks = app('totem.tasks')->findAllActive();
 
         $tasks->each(function ($task) use ($schedule) {
+            // One misconfigured task must not stop the others, nor every artisan process that builds the schedule.
+            try {
+                $expression = $task->getCronExpression();
+            } catch (InvalidTaskFrequency $e) {
+                report($e);
+
+                return;
+            }
+
             $event = $schedule->command($task->command, $task->compileParameters(true));
 
-            $event->cron($task->getCronExpression())
+            $event->cron($expression)
                 ->name($task->description)
                 ->timezone($task->timezone)
                 ->before(function () use ($task, $event) {

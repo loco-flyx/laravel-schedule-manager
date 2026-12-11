@@ -97,7 +97,8 @@ class EloquentTaskRepository implements TaskInterface
 
         Creating::dispatch($input);
 
-        $task->fill(Arr::only($input, $task->getFillable()))->save();
+        // The task, its frequencies and their parameters are saved by model hooks: keep them all-or-nothing.
+        $task->getConnection()->transaction(fn () => $task->fill(Arr::only($input, $task->getFillable()))->save());
 
         Created::dispatch($task);
 
@@ -117,7 +118,7 @@ class EloquentTaskRepository implements TaskInterface
 
         Updating::dispatch($input, $task);
 
-        $task->fill(Arr::only($input, $task->getFillable()))->save();
+        $task->getConnection()->transaction(fn () => $task->fill(Arr::only($input, $task->getFillable()))->save());
 
         Updated::dispatch($task);
 
