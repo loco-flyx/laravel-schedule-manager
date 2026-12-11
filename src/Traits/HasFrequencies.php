@@ -4,6 +4,7 @@ namespace Studio\Totem\Traits;
 
 use ArgumentCountError;
 use Closure;
+use Cron\CronExpression;
 use Illuminate\Console\Scheduling\ManagesFrequencies;
 use Illuminate\Contracts\Filesystem\FileNotFoundException;
 use Illuminate\Contracts\Foundation\Application;
@@ -108,7 +109,7 @@ trait HasFrequencies
     public function getCronExpression(): string
     {
         if ($this->expression) {
-            return $this->expression;
+            return $this->assertValidExpression($this->expression);
         }
 
         $allowed = collect(config('totem.frequencies', []))->pluck('interval')->all();
@@ -131,10 +132,24 @@ trait HasFrequencies
                 }
             }
 
-            return $this->expression;
+            return $this->assertValidExpression($this->expression);
         } finally {
             $this->expression = null;
         }
+    }
+
+    /**
+     * Laravel's frequency helpers accept out-of-range values (hourlyAt(60) gives "60 * * * *") and the
+     * scheduler only parses the expression while collecting due events, where one bad task would stop
+     * the whole tick. Reject it here, inside the per-task guard.
+     */
+    private function assertValidExpression(string $expression): string
+    {
+        if (! CronExpression::isValidExpression($expression)) {
+            throw InvalidTaskFrequency::invalidExpression($this->id, $expression);
+        }
+
+        return $expression;
     }
 
     /**

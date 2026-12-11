@@ -31,7 +31,7 @@
             <div class="uk-text-meta">Select an artisan command to schedule</div>
         </div>
         <div class="uk-width-1-1@s uk-width-2-3@m">
-            <command-list command="{{ $task->command }}" :commands="{{ json_encode($commands) }}"></command-list>
+            <command-list command="{{ old('command', $task->command) }}" :commands="{{ json_encode($commands) }}"></command-list>
             @if($errors->has('command'))
                 <p class="uk-text-danger">{{$errors->first('command')}}</p>
             @endif

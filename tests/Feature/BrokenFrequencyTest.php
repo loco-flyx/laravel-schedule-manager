@@ -198,4 +198,77 @@ class BrokenFrequencyTest extends TestCase
         $this->assertDatabaseMissing('tasks', ['description' => 'Rolled back']);
         $this->assertSame(0, Frequency::query()->count());
     }
+
+    public function test_an_out_of_range_parameter_is_isolated_like_a_missing_one()
+    {
+        $this->signIn();
+        Task::factory()->create(['expression' => '*/5 * * * *', 'description' => 'Healthy task']);
+
+        // The form only checks that a value is present: hourlyAt(60) builds "60 * * * *" without throwing.
+        $this->post(route('totem.task.create'), [
+            'description' => 'Minute sixty',
+            'command' => 'Studio\Totem\Console\Commands\ListSchedule',
+            'type' => 'frequency',
+            'frequencies' => [[
+                'interval' => 'hourlyAt',
+                'label' => 'Hourly at',
+                'parameters' => [['name' => 'at', 'value' => '60']],
+            ]],
+        ])->assertSessionHasNoErrors();
+        $task = Task::query()->where('description', 'Minute sixty')->firstOrFail();
+
+        try {
+            $task->getCronExpression();
+            $this->fail('Expected InvalidTaskFrequency');
+        } catch (InvalidTaskFrequency $e) {
+            $this->assertStringContainsString('60 * * * *', $e->getMessage());
+        }
+        $this->assertNull($task->expression);
+        $this->assertNull($task->upcoming);
+
+        $this->app->instance(ExceptionHandler::class, $handler = $this->mock(ExceptionHandler::class));
+        $handler->shouldReceive('report')->once();
+        $events = $this->app->make(Schedule::class)->events();
+        $this->assertSame(['Healthy task'], array_map(fn ($event) => $event->description, $events));
+
+        $this->get(route('totem.task.view', ['totemTask' => $task]))
+            ->assertStatus(200)
+            ->assertSee('Invalid frequency');
+    }
+
+    public function test_an_in_range_parameter_still_builds()
+    {
+        $task = Task::factory()->create(['expression' => null]);
+        $frequencyId = Frequency::query()->insertGetId(['task_id' => $task->id, 'label' => 'Hourly at', 'interval' => 'hourlyAt']);
+        Parameter::query()->insert(['frequency_id' => $frequencyId, 'name' => 'at', 'value' => '59']);
+
+        $this->assertSame('59 * * * *', $task->fresh()->getCronExpression());
+    }
+
+    public function test_a_stored_invalid_expression_is_rejected_inside_the_guard()
+    {
+        $task = Task::factory()->create(['expression' => '99 * * * *']);
+
+        $this->expectException(InvalidTaskFrequency::class);
+        $task->getCronExpression();
+    }
+
+    public function test_form_keeps_the_submitted_command_after_a_frequency_error()
+    {
+        $this->signIn();
+
+        $this->post(route('totem.task.create'), [
+            'description' => 'Keeps command',
+            'command' => 'Studio\Totem\Console\Commands\ListSchedule',
+            'type' => 'frequency',
+            'frequencies' => [[
+                'interval' => 'dailyAt',
+                'label' => 'Daily at',
+                'parameters' => [['name' => 'at', 'value' => '']],
+            ]],
+        ])->assertSessionHasErrors('frequencies.0.parameters');
+
+        $this->get(route('totem.task.create'))
+            ->assertSee('command="Studio\Totem\Console\Commands\ListSchedule"', false);
+    }
 }
