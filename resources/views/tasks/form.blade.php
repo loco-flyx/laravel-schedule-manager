@@ -141,6 +141,11 @@
                     @if($errors->has('frequencies'))
                         <p class="uk-text-danger">{{$errors->first('frequencies')}}</p>
                     @endif
+                    @foreach($errors->get('frequencies.*') as $messages)
+                        @foreach($messages as $message)
+                            <p class="uk-text-danger">{{$message}}</p>
+                        @endforeach
+                    @endforeach
                 </div>
             </div>
         </div>

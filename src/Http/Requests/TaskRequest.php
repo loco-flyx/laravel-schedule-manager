@@ -3,6 +3,7 @@
 namespace Studio\Totem\Http\Requests;
 
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Validator;
 
 class TaskRequest extends FormRequest
 {
@@ -55,6 +56,50 @@ class TaskRequest extends FormRequest
             'overlap_expires_at.numeric' => 'Overlap expires at must be a number',
             'overlap_expires_at.min' => 'Overlap expires at must be at least 1 minute',
         ];
+    }
+
+    /**
+     * Each frequency must be a configured interval with every one of its parameters filled in.
+     * The scheduler calls the interval as a method with the stored values, so a missing value
+     * makes the cron expression impossible to build.
+     *
+     * @param  Validator  $validator
+     */
+    public function withValidator($validator): void
+    {
+        $validator->after(function (Validator $validator) {
+            if ($this->input('type') !== 'frequency' || ! is_array($this->input('frequencies'))) {
+                return;
+            }
+
+            $definitions = collect(config('totem.frequencies', []))->keyBy('interval');
+
+            foreach ($this->input('frequencies') as $index => $frequency) {
+                $interval = is_array($frequency) ? ($frequency['interval'] ?? null) : null;
+                $definition = is_string($interval) ? $definitions->get($interval) : null;
+
+                if ($definition === null) {
+                    $validator->errors()->add("frequencies.$index.interval", 'Please select a valid frequency');
+
+                    continue;
+                }
+
+                $given = collect($frequency['parameters'] ?? [])
+                    ->filter(fn ($parameter) => is_array($parameter))
+                    ->mapWithKeys(fn ($parameter) => [(string) ($parameter['name'] ?? '') => $parameter['value'] ?? null]);
+
+                foreach ($definition['parameters'] ?: [] as $parameter) {
+                    $value = $given->get($parameter['name']);
+
+                    if ($value === null || trim((string) $value) === '') {
+                        $validator->errors()->add(
+                            "frequencies.$index.parameters",
+                            sprintf('%s: "%s" is required', $definition['label'], $parameter['label'])
+                        );
+                    }
+                }
+            }
+        });
     }
 
     /**

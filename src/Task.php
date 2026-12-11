@@ -74,13 +74,19 @@ class Task extends TotemModel
     /**
      * Upcoming Accessor.
      *
-     * @return string
+     * Null when the task's frequencies cannot build a cron expression.
      *
      * @throws Exception
      */
-    public function getUpcomingAttribute(): string
+    public function getUpcomingAttribute(): ?string
     {
-        return CronExpression::factory($this->getCronExpression())->getNextRunDate()->format('Y-m-d H:i:s');
+        $expression = $this->safeCronExpression();
+
+        if ($expression === null) {
+            return null;
+        }
+
+        return CronExpression::factory($expression)->getNextRunDate()->format('Y-m-d H:i:s');
     }
 
     /**
